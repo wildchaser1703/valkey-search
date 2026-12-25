@@ -1,0 +1,22 @@
+name: Verify the eviction test and its mismatch detection
+on:
+  push:
+    branches: [verify/survivors-1817]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'wildchaser1703/valkey-search'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run all eight policies, repeated trials and a simulated mismatch
+        run: |
+          test "$(git hash-object integration/test_eviction.py)" = "66ec51454cff79021bc6785bef2551eca264ad13"
+          .devcontainer/run_in_docker.sh ./build.sh --run-integration-tests=TestEviction --parallel=1
+      - name: Report key and index counts for every completed trial
+        if: always()
+        run: cat integration/eviction-probe.jsonl
