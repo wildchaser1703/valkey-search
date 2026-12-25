@@ -1,0 +1,53 @@
+name: Check eviction survivors before and after the assertion change
+on:
+  push:
+    branches: [verify/eviction-check-1817]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'wildchaser1703/valkey-search'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check the parent patch and load the original test from upstream
+        run: |
+          test "$(git rev-parse HEAD^)" = "eed6875fc7ca34e185ce441867dda7f17db6f2b9"
+          test "$(git rev-parse HEAD^^)" = "ab74d84c67dc6ea68b0ac10c70d57731d756f2f1"
+          test "$(git hash-object integration/test_eviction.py)" = "66ec51454cff79021bc6785bef2551eca264ad13"
+          git diff --check HEAD^^ HEAD^
+          git show HEAD^^:integration/test_eviction.py > integration/eviction_baseline_1817.py
+      - name: Run all policies, both sets of probes and the mismatch check
+        run: |
+          .devcontainer/run_in_docker.sh ./build.sh --run-integration-tests=TestEviction --parallel=1
+      - name: Check the results and summarize the paired configurations
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          samples = [json.loads(row) for row in Path("integration/eviction-probe.jsonl").read_text().splitlines()]
+          assert len(samples) == 80
+          for row in samples:
+              print(json.dumps(row))
+              assert row["keys"] == row["indexed"] == row["hits"]
+              assert row["keys"] + row["evicted"] == 2000
+              assert row["missing"] == row["extra"] == 0
+          for revision in ("base", "fix"):
+              points = [r for r in samples if r["revision"] == revision]
+              for reduction in (0, 160, 240, 320, 400, 480):
+                  group = [r for r in points if r["kib"] == reduction]
+                  keys = [r["keys"] for r in group]
+                  assert len(group) == (25 if reduction == 0 else 3)
+                  print(revision, "reduction KiB", reduction, "trials", len(keys),
+                        "survivor range", min(keys), max(keys), "below 200", sum(k < 200 for k in keys),
+                        "old assertion failures", sum(r.get("failed_at") is not None for r in group))
+              if revision == "base":
+                  assert any(r["failed_at"] is not None for r in points)
+              else:
+                  assert any(r["keys"] < 200 for r in points)
+          PY
