@@ -1,0 +1,21 @@
+name: Compare indexed documents with surviving keys
+on:
+  push:
+    branches: [verify/eviction-1817]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'wildchaser1703/valkey-search'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the original eight cases and the volatile-ttl probe
+        run: |
+          .devcontainer/run_in_docker.sh ./build.sh --run-integration-tests=TestEviction --parallel=1
+      - name: Compare each stable key set and the old threshold
+        if: always()
+        run: cat integration/eviction-probe.jsonl
