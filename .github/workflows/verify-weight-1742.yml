@@ -1,50 +1,36 @@
-name: Verify weight exponents
+name: Check query weights on x86 and Arm
 on:
   push:
     branches: [verify/1742-weight-exponents]
 permissions:
   contents: read
 jobs:
-  regression:
+  release:
     if: github.repository == 'wildchaser1703/valkey-search'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 95
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 145
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 12
+          ref: d75ea2c85789808d003b3013c9485afd0e6e3cd6
+          fetch-depth: 2
           persist-credentials: false
-      - name: Check changes against the upstream base
+      - name: Verify PR source, parent and DCO sign-off
         run: |
-          git diff --check ab74d84c67dc6ea68b0ac10c70d57731d756f2f1 -- src testing integration
-          git hash-object src/commands/filter_parser.cc testing/qma_weight_parser_test.cc integration/test_scoring.py
-      - name: Reproduce on the base, run all unit tests and check real scoring
+          test "$(git rev-parse HEAD)" = d75ea2c85789808d003b3013c9485afd0e6e3cd6
+          test "$(git rev-parse HEAD^)" = ab74d84c67dc6ea68b0ac10c70d57731d756f2f1
+          git diff --stat HEAD^ HEAD
+          git diff --check HEAD^ HEAD
+          git log -1 --format=%B | grep -Fxq "Signed-off-by: $(git show -s --format='%an <%ae>')"
+      - name: Compile the release and run the full unit suite
         run: |
-          cat > .verify-weight-1742.sh <<'VERIFY'
-          export BASE_BRANCH=ab74d84c67dc6ea68b0ac10c70d57731d756f2f1
-          export CMAKE_EXTRA_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0"
-          export TEST_TIMEOUT=180
-          files=(src/commands/filter_parser.cc testing/qma_weight_parser_test.cc)
-          ./ci/clang-format-changes.sh
-          clang-format --dry-run --Werror "${files[@]}"
-          git show "$BASE_BRANCH":src/commands/filter_parser.cc > src/commands/filter_parser.cc
-          ./build.sh --debug --configure --no-build --jobs=3
-          d=.build-debug-container
-          ninja -C "$d" -j3 commands_test
-          if "$d"/tests/commands_test --gtest_filter='*ParseQMA/weight_exponent' > /tmp/before.log 2>&1; then
-            cat /tmp/before.log
-            echo "Regression did not reproduce"
-            exit 1
-          fi
-          cat /tmp/before.log
-          grep -F "Missing closing '}' in QMA block" /tmp/before.log
-          git show HEAD:src/commands/filter_parser.cc > src/commands/filter_parser.cc
-          git diff --exit-code -- src/commands/filter_parser.cc
-          ninja -C "$d" -j3 commands_test
-          "$d"/tests/commands_test --gtest_filter='*QMAWeightParserTest*'
-          ./build.sh --debug --jobs=3 --run-tests
-          config="{Checks: '-*,cppcoreguidelines-pro-type-member-init,clang-diagnostic-thread-safety*', WarningsAsErrors: 'cppcoreguidelines-pro-type-member-init,clang-diagnostic-thread-safety*', ExtraArgs: ['-Wthread-safety', '-fno-openmp']}"
-          clang-tidy --quiet -p "$d" --config="$config" "${files[@]}"
-          ./build.sh --debug --jobs=3 --run-integration-tests='test_scoring or test_filter_expressions' --parallel=2
-          VERIFY
-          .devcontainer/run_in_docker.sh bash -euo pipefail .verify-weight-1742.sh
+          .devcontainer/run_in_docker.sh ./build.sh --jobs=4 --run-tests --test-errors-stdout
+      - name: Run all integration suites on the release module
+        if: ${{ !cancelled() }}
+        run: |
+          test -f .build-release-container/libsearch.so
+          .devcontainer/run_in_docker.sh ./build.sh --no-build --run-integration-tests --test-errors-stdout
