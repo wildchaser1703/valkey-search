@@ -1,0 +1,60 @@
+name: Verify FT.HYBRID checksum retry
+on:
+  push:
+    branches: [verify/hybrid-checksum-retry-1752]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'wildchaser1703/valkey-search'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - name: Check base, scope and sign-off
+        run: |
+          git merge-base --is-ancestor cc1a5d6a601b2ef5a3e21e8735855d393ae8190b HEAD
+          git diff --check cc1a5d6a601b2ef5a3e21e8735855d393ae8190b -- src testing integration
+          git diff --stat cc1a5d6a601b2ef5a3e21e8735855d393ae8190b -- src testing integration
+          git log -1 --format=%B | grep -Fxq "Signed-off-by: $(git show -s --format='%an <%ae>')"
+      - name: Format candidate and record the exact files under test
+        run: |
+          .devcontainer/run_in_docker.sh bash -ec '
+            export BASE_BRANCH=cc1a5d6a601b2ef5a3e21e8735855d393ae8190b
+            ./ci/clang-format-changes.sh -i
+            ./ci/clang-format-tidy.sh --update --format-only
+          '
+          git diff -- src testing integration
+          git diff --name-only cc1a5d6a601b2ef5a3e21e8735855d393ae8190b -- src testing integration | while read -r f; do echo "tested $(git hash-object "$f") $f"; done
+      - name: Debug build and all unit tests
+        run: |
+          .devcontainer/run_in_docker.sh bash -ec '
+            export CMAKE_EXTRA_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0"
+            export TEST_TIMEOUT=180
+            ./build.sh --debug --jobs=4 --run-tests --test-errors-stdout > /tmp/unit.log 2>&1 || { grep -E "error:|FAILED:|Failure|CMake Error" /tmp/unit.log | tail -50; tail -100 /tmp/unit.log; exit 1; }
+            tail -40 /tmp/unit.log
+            .build-debug-container/tests/coordinator_test --gtest_filter=SearchRetryTest.* > /tmp/retry.log 2>&1 || { cat /tmp/retry.log; exit 1; }
+            cat /tmp/retry.log
+            grep -q "4 tests from 1 test suite ran" /tmp/retry.log
+          '
+      - name: FT.HYBRID and FT.SEARCH cluster consistency tests
+        run: |
+          .devcontainer/run_in_docker.sh bash -ec '
+            ./build.sh --no-build --debug --run-integration-tests="test_ft_hybrid_cluster_controls or test_ft_search_partition_consistency_controls" --retries=1 --test-errors-stdout > /tmp/cluster.log 2>&1 || { tail -130 /tmp/cluster.log; exit 1; }
+            tail -55 /tmp/cluster.log
+          '
+      - name: Run upstream clang-tidy checks
+        if: ${{ !cancelled() && hashFiles('.build-debug-container/compile_commands.json') != '' }}
+        run: |
+          cat > .check-tidy-1752.sh <<'SCRIPT'
+          set -euo pipefail
+          config="{Checks: '-*,cppcoreguidelines-pro-type-member-init,clang-diagnostic-thread-safety*', WarningsAsErrors: 'cppcoreguidelines-pro-type-member-init,clang-diagnostic-thread-safety*', ExtraArgs: ['-Wthread-safety', '-fno-openmp'], HeaderFilterRegex: '(src|testing)/.*[.](cc|h)$'}"
+          for unit in src/coordinator/client.cc src/query/fanout.cc testing/coordinator/client_test.cc testing/coordinator/multi_search_test.cc testing/query/multi_search_test.cc; do
+            echo "Checking $unit"
+            clang-tidy --quiet -p .build-debug-container --config="$config" "$unit"
+          done
+          SCRIPT
+          .devcontainer/run_in_docker.sh bash .check-tidy-1752.sh
