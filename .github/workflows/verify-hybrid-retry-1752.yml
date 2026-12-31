@@ -38,7 +38,7 @@ jobs:
             tail -40 /tmp/unit.log
             .build-debug-container/tests/coordinator_test --gtest_filter=SearchRetryTest.* > /tmp/retry.log 2>&1 || { cat /tmp/retry.log; exit 1; }
             cat /tmp/retry.log
-            grep -q "4 tests from 1 test suite ran" /tmp/retry.log
+            grep -Eq "4 tests from 1 test (suite|case) ran" /tmp/retry.log
           '
       - name: FT.HYBRID and FT.SEARCH cluster consistency tests
         run: |
@@ -47,8 +47,9 @@ jobs:
             tail -55 /tmp/cluster.log
           '
       - name: Run upstream clang-tidy checks
-        if: ${{ !cancelled() && hashFiles('.build-debug-container/compile_commands.json') != '' }}
+        if: ${{ !cancelled() }}
         run: |
+          test -s .build-debug-container/compile_commands.json
           cat > .check-tidy-1752.sh <<'SCRIPT'
           set -euo pipefail
           config="{Checks: '-*,cppcoreguidelines-pro-type-member-init,clang-diagnostic-thread-safety*', WarningsAsErrors: 'cppcoreguidelines-pro-type-member-init,clang-diagnostic-thread-safety*', ExtraArgs: ['-Wthread-safety', '-fno-openmp'], HeaderFilterRegex: '(src|testing)/.*[.](cc|h)$'}"
