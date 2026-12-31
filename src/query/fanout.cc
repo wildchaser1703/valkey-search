@@ -797,10 +797,9 @@ void PerformRemoteMultiSearchRequestAsync(
       [coordinator_client_pool, address, request = std::move(request),
        per_arm_trackers = std::move(per_arm_trackers),
        query_token = std::move(query_token)]() mutable {
-        PerformRemoteMultiSearchRequest(std::move(request), address,
-                                        coordinator_client_pool,
-                                        std::move(per_arm_trackers),
-                                        std::move(query_token));
+        PerformRemoteMultiSearchRequest(
+            std::move(request), address, coordinator_client_pool,
+            std::move(per_arm_trackers), std::move(query_token));
       },
       vmsdk::ThreadPool::Priority::kHigh);
 }
@@ -942,14 +941,13 @@ absl::Status PerformMultiSearchFanoutAsync(
     if (search_targets.size() >=
             valkey_search::options::GetAsyncFanoutThreshold().GetValue() &&
         thread_pool->Size() > 1) {
-      PerformRemoteMultiSearchRequestAsync(std::move(multi_req), target_address,
-                                           coordinator_client_pool,
-                                           per_arm_trackers, query_token,
-                                           thread_pool);
+      PerformRemoteMultiSearchRequestAsync(
+          std::move(multi_req), target_address, coordinator_client_pool,
+          per_arm_trackers, query_token, thread_pool);
     } else {
       PerformRemoteMultiSearchRequest(std::move(multi_req), target_address,
-                                      coordinator_client_pool,
-                                      per_arm_trackers, query_token);
+                                      coordinator_client_pool, per_arm_trackers,
+                                      query_token);
     }
   }
 

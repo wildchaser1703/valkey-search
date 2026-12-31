@@ -211,8 +211,9 @@ class SearchRetryTest : public vmsdk::ValkeyTest {
  protected:
   void SetUp() override {
     vmsdk::ValkeyTest::SetUp();
-    ON_CALL(*kMockValkeyModule, Milliseconds())
-        .WillByDefault([this] { return now_ms_; });
+    ON_CALL(*kMockValkeyModule, Milliseconds()).WillByDefault([this] {
+      return now_ms_;
+    });
   }
 
   void RunSearch(const grpc::Status &first, const grpc::Status &last,

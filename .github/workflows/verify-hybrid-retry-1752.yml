@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     if: github.repository == 'wildchaser1703/valkey-search'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -29,28 +29,36 @@ jobs:
             ./ci/clang-format-tidy.sh --update --format-only
           '
           git diff --check cc1a5d6a601b2ef5a3e21e8735855d393ae8190b -- src testing integration
-          git diff -- src testing integration
+          git diff --exit-code -- src testing integration
           git diff --name-only cc1a5d6a601b2ef5a3e21e8735855d393ae8190b -- src testing integration | while read -r f; do echo "tested $(git hash-object "$f") $f"; done
-      - name: Debug build and all unit tests
+      - name: Build debug module and unit tests on x86-64
         run: |
           .devcontainer/run_in_docker.sh bash -ec '
             export CMAKE_EXTRA_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0"
-            export TEST_TIMEOUT=180
-            ./build.sh --debug --jobs=4 --run-tests --test-errors-stdout > /tmp/unit.log 2>&1 || { grep -E "error:|FAILED:|Failure|CMake Error" /tmp/unit.log | tail -50; tail -100 /tmp/unit.log; exit 1; }
-            tail -40 /tmp/unit.log
+            ./build.sh --debug --jobs=4 > /tmp/build.log 2>&1 || { tail -65 /tmp/build.log; exit 1; }
+            tail -12 /tmp/build.log
             test -s .build-debug-container/libsearch.so
-            # The container wrapper rewrites the compilation database for host use on exit.
             mkdir -p .tidy-db
             cp .build-debug-container/compile_commands.json .tidy-db/
-            .build-debug-container/tests/coordinator_test --gtest_filter=SearchRetryTest.* > /tmp/retry.log 2>&1 || { cat /tmp/retry.log; exit 1; }
-            cat /tmp/retry.log
+          '
+      - name: Run all unit tests and show the four retry tests
+        run: |
+          .devcontainer/run_in_docker.sh bash -ec '
+            export TEST_TIMEOUT=180
+            testbin=$(find .build-debug-container -type f -name coordinator_test -print -quit)
+            "$testbin" --gtest_filter="SearchRetryTest.*" > /tmp/retry.log 2>&1 || { tail -90 /tmp/retry.log; exit 1; }
+            grep -E "RUN |OK |tests from|PASSED" /tmp/retry.log | tail -18
             grep -Eq "4 tests from 1 test (suite|case) ran" /tmp/retry.log
+            ./build.sh --debug --no-build --jobs=4 --run-tests > /tmp/unit.log 2>&1 || { grep -EA6 "error:|FAILED:|Failure|CMake Error" /tmp/unit.log | tail -70; tail -26 /tmp/unit.log; exit 1; }
+            tail -45 /tmp/unit.log
           '
       - name: FT.HYBRID and FT.SEARCH cluster consistency tests
+        if: ${{ !cancelled() }}
         run: |
           .devcontainer/run_in_docker.sh bash -ec '
             ./build.sh --no-build --debug --run-integration-tests="test_ft_hybrid_cluster_controls or test_ft_search_partition_consistency_controls" --retries=1 --test-errors-stdout > /tmp/cluster.log 2>&1 || { tail -130 /tmp/cluster.log; exit 1; }
             tail -55 /tmp/cluster.log
+            grep -E "[1-9][0-9]* passed" /tmp/cluster.log
           '
       - name: Run upstream clang-tidy checks
         if: ${{ !cancelled() }}
@@ -65,3 +73,42 @@ jobs:
           done
           SCRIPT
           .devcontainer/run_in_docker.sh bash .check-tidy-1752.sh
+
+  arm-comparison:
+    if: github.repository == 'wildchaser1703/valkey-search'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - name: Compare ARM debug distance tests on the upstream base and the candidate
+        run: |
+          cat > .test-distance.sh <<'SCRIPT'
+          set -euo pipefail
+          export CMAKE_EXTRA_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0"
+          ./build.sh --debug --configure --no-build > /tmp/cmake.log 2>&1 || { tail -45 /tmp/cmake.log; exit 1; }
+          ninja -C .build-debug-container -j4 indexes_test > /tmp/build.log 2>&1 || { tail -50 /tmp/build.log; exit 1; }
+          testbin=$(find .build-debug-container -type f -name indexes_test -print -quit)
+          result=0
+          "$testbin" --gtest_filter="SpaceDistance*" --gtest_color=no > /tmp/distance.log 2>&1 || result=$?
+          grep -E "tests from|PASSED|FAILED|space_distance_test.cc:[0-9]+: Failure|dim=" /tmp/distance.log | tail -40
+          grep -E -q "[1-9][0-9]* tests from" /tmp/distance.log
+          test "$result" -le 1
+          # Report any baseline failures explicitly. A change in the list of
+          # failing tests or assertion locations fails the comparison.
+          grep -E "FAILED.*SpaceDistance|space_distance_test.cc:[0-9]+: Failure|dim=" /tmp/distance.log | sed -E 's/ \([0-9]+ ms\)//' | sort > "$1" || true
+          if [ "$result" = 1 ]; then test -s "$1"; fi
+          SCRIPT
+          git checkout --detach cc1a5d6a601b2ef5a3e21e8735855d393ae8190b
+          .devcontainer/run_in_docker.sh bash .test-distance.sh .base-distance
+          git checkout --detach "$GITHUB_SHA"
+          .devcontainer/run_in_docker.sh bash .test-distance.sh .candidate-distance
+          diff -u .base-distance .candidate-distance
+      - name: Run coordinator and query suites on ARM
+        run: |
+          .devcontainer/run_in_docker.sh bash -ec '
+            ninja -C .build-debug-container -j4 coordinator_test query_test > /tmp/arm.log 2>&1 || { tail -45 /tmp/arm.log; exit 1; }
+            ctest --test-dir .build-debug-container --no-tests=error -R "coordinator_test|query_test" --timeout 180 --output-on-failure
+          '

@@ -218,11 +218,11 @@ std::optional<ConsistencyRetry> GetConsistencyRetry(
       *remaining, std::min(rpc_deadline, now + absl::Milliseconds(*remaining))};
 }
 
-void SendMultiSearch(
-    std::shared_ptr<Coordinator::StubInterface> stub,
-    std::unique_ptr<MultiSearchIndexPartitionRequest> request,
-    MultiSearchIndexPartitionCallback done, absl::Time deadline,
-    std::optional<cancel::Token> retry_token) {
+void SendMultiSearch(std::shared_ptr<Coordinator::StubInterface> stub,
+                     std::unique_ptr<MultiSearchIndexPartitionRequest> request,
+                     MultiSearchIndexPartitionCallback done,
+                     absl::Time deadline,
+                     std::optional<cancel::Token> retry_token) {
   struct MultiSearchIndexPartitionArgs {
     std::shared_ptr<Coordinator::StubInterface> stub;
     std::optional<cancel::Token> retry_token;
