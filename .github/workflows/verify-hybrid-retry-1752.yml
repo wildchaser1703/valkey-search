@@ -1,5 +1,6 @@
 name: Verify FT.HYBRID checksum retry
 on:
+  workflow_dispatch:
   push:
     branches: [verify/hybrid-checksum-retry-1752]
 permissions:
